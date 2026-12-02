@@ -2203,7 +2203,12 @@ app.get('/api/carriers/:id', async (req, res) => {
   }
 });
 
-const CARRIER_CLAIM_CHALLENGE_PRICES = [100, 200, 300, 400, 500];
+// Fleet Carrier market price control advances in 5 Cr steps.
+// The observed Biowaste sequence starts at 14 Cr: 14, 19, 24, 29, ...
+const CARRIER_CLAIM_CHALLENGE_PRICES = Array.from(
+  { length: 18 },
+  (_, index) => 14 + index * 5
+);
 
 function generateCarrierClaimChallengePrice() {
   const index = Math.floor(Math.random() * CARRIER_CLAIM_CHALLENGE_PRICES.length);
