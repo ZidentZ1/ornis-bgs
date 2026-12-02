@@ -2203,6 +2203,13 @@ app.get('/api/carriers/:id', async (req, res) => {
   }
 });
 
+const CARRIER_CLAIM_CHALLENGE_PRICES = [100, 200, 300, 400, 500];
+
+function generateCarrierClaimChallengePrice() {
+  const index = Math.floor(Math.random() * CARRIER_CLAIM_CHALLENGE_PRICES.length);
+  return CARRIER_CLAIM_CHALLENGE_PRICES[index];
+}
+
 app.post('/api/carriers/claim', requireAuth, async (req, res) => {
   const marketId = String(req.body?.market_id ?? '').trim();
   if (!/^\d+$/.test(marketId)) {
@@ -2235,21 +2242,42 @@ app.post('/api/carriers/claim', requireAuth, async (req, res) => {
     }
 
     if (existing.length > 0 && Number(existing[0].user_id) === req.user.id) {
+      let challengeCommodity = existing[0].challenge_commodity;
+      let challengePrice = Number(existing[0].challenge_price);
+
+      // Existing pending claims may have an old, impractical challenge price.
+      // Keep verified claims unchanged. A user can explicitly request a new challenge.
+      if (
+        existing[0].status !== 'verified' &&
+        (req.body?.refresh_challenge === true ||
+          challengeCommodity !== 'biowaste' ||
+          !CARRIER_CLAIM_CHALLENGE_PRICES.includes(challengePrice))
+      ) {
+        challengeCommodity = 'biowaste';
+        challengePrice = generateCarrierClaimChallengePrice();
+        await pool.query(
+          `UPDATE carrier_claims
+           SET challenge_commodity = ?, challenge_price = ?
+           WHERE market_id = ? AND user_id = ? AND status = 'pending'`,
+          [challengeCommodity, challengePrice, marketId, req.user.id]
+        );
+      }
+
       res.json({
         claim: {
           market_id: marketId,
           callsign: stRows[0].name,
           status: existing[0].status,
-          challenge_commodity: existing[0].challenge_commodity,
-          challenge_price: Number(existing[0].challenge_price),
+          challenge_commodity: challengeCommodity,
+          challenge_price: challengePrice,
         },
       });
       return;
     }
 
-    // Generate a unique EDDN Market Price Challenge (random price between 1101 and 1899 Cr for Biowaste)
+    // Use round prices that are easier to set in the Fleet Carrier market UI.
     const challengeCommodity = 'biowaste';
-    const challengePrice = 1101 + Math.floor(Math.random() * 799);
+    const challengePrice = generateCarrierClaimChallengePrice();
 
     await pool.query(
       `INSERT INTO carrier_claims (market_id, user_id, callsign, status, challenge_commodity, challenge_price)
