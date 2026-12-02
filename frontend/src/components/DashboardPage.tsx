@@ -96,6 +96,7 @@ export function DashboardPage({
   const [draft, setDraft] = useState<CarrierSettings>(EMPTY_SETTINGS);
   const [saving, setSaving] = useState(false);
   const [verifyBusy, setVerifyBusy] = useState(false);
+  const [challengeBusy, setChallengeBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [copiedApi, setCopiedApi] = useState(false);
 
@@ -219,6 +220,40 @@ export function DashboardPage({
       onRefreshSession();
     } finally {
       setClaimBusyId(null);
+    }
+  }
+
+  async function refreshCarrierChallenge() {
+    if (!activeCarrier) return;
+    setChallengeBusy(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/carriers/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          market_id: activeCarrier.market_id,
+          refresh_challenge: true,
+        }),
+      });
+      const json = (await res.json()) as {
+        claim?: { challenge_price?: number };
+        error?: string;
+      };
+      if (!res.ok || !json.claim) {
+        setFeedback({ tone: 'err', text: json.error || 'Could not generate a new verification price.' });
+        return;
+      }
+      await loadDashboard();
+      setFeedback({
+        tone: 'ok',
+        text: `New verification price: ${formatNumber(json.claim.challenge_price ?? 0)} Cr. Update your carrier market, then check EDDN.`,
+      });
+    } catch {
+      setFeedback({ tone: 'err', text: 'Could not reach the server. Please try again.' });
+    } finally {
+      setChallengeBusy(false);
     }
   }
 
@@ -787,18 +822,28 @@ export function DashboardPage({
               {activeCarrier.status !== 'verified' ? (
                 <div className="dash-verify-strip">
                   <div style={{ fontSize: '0.82rem', lineHeight: 1.45 }}>
-                    <strong>Verify ownership:</strong> list <strong>1t Biowaste</strong> at{' '}
-                    <strong className="mono">{formatNumber(activeCarrier.challenge_price)} Cr</strong>{' '}
-                    in-game with EDMC/EDDiscovery running, then check.
+                    <strong>Verify ownership:</strong> create a <strong>1t Biowaste buy or sell order</strong> at{' '}
+                    <strong className="mono">{formatNumber(activeCarrier.challenge_price)} Cr</strong>.
+                    Use this exact round price, keep EDMC/EDDiscovery running, then check EDDN.
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={verifyBusy}
-                    onClick={() => void verifyActiveCarrier()}
-                  >
-                    {verifyBusy ? 'Checking...' : 'Check EDDN'}
-                  </button>
+                  <div className="dash-verify-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={challengeBusy || verifyBusy}
+                      onClick={() => void refreshCarrierChallenge()}
+                    >
+                      {challengeBusy ? 'Generating...' : 'New price'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={verifyBusy || challengeBusy}
+                      onClick={() => void verifyActiveCarrier()}
+                    >
+                      {verifyBusy ? 'Checking...' : 'Check EDDN'}
+                    </button>
+                  </div>
                 </div>
               ) : null}
             </section>
