@@ -824,7 +824,7 @@ export function DashboardPage({
                   <div style={{ fontSize: '0.82rem', lineHeight: 1.45 }}>
                     <strong>Verify ownership:</strong> create a <strong>1t Biowaste buy or sell order</strong> at{' '}
                     <strong className="mono">{formatNumber(activeCarrier.challenge_price)} Cr</strong>.
-                    Use this exact round price, keep EDMC/EDDiscovery running, then check EDDN.
+                    The price follows the in-game 5 Cr steps (ending in 4 or 9). Keep EDMC/EDDiscovery running, then check EDDN.
                   </div>
                   <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap' }}>
                     <button
