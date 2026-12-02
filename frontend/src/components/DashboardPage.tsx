@@ -826,7 +826,7 @@ export function DashboardPage({
                     <strong className="mono">{formatNumber(activeCarrier.challenge_price)} Cr</strong>.
                     Use this exact round price, keep EDMC/EDDiscovery running, then check EDDN.
                   </div>
-                  <div className="dash-verify-actions">
+                  <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap' }}>
                     <button
                       type="button"
                       className="btn btn-sm"
