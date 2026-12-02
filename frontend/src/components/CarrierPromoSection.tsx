@@ -234,7 +234,7 @@ export function CarrierPromoSection({
       `Listing expires: ${formatRelativeTime(p.expires_at)}`,
     ]
       .filter(Boolean)
-      .join('\\n');
+      .join('\n');
 
     try {
       await navigator.clipboard.writeText(message);
