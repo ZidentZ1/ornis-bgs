@@ -4,6 +4,7 @@ import {
   Compass,
   Globe,
   MapPin,
+  RefreshCw,
   Search,
   SlidersHorizontal,
   Swords,
@@ -155,6 +156,8 @@ export function ExplorerPage({
   const [selectedFaction, setSelectedFaction] = useState<FactionDetail | null>(null);
   const [navTrail, setNavTrail] = useState<NavTrailItem[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailRefreshKey, setDetailRefreshKey] = useState(0);
+  const [searchRefreshKey, setSearchRefreshKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   const [ticksOpen, setTicksOpen] = useState(false);
@@ -382,7 +385,7 @@ export function ExplorerPage({
     setSelectedSystem(null);
     setSelectedFaction(null);
     setDetailLoading(false);
-  }, [activeSystemAddress, activeFactionId]);
+  }, [activeSystemAddress, activeFactionId, detailRefreshKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -502,7 +505,7 @@ export function ExplorerPage({
 
     void runQuery();
     return () => controller.abort();
-  }, [mode, debouncedQuery, stateFilter, debouncedNear, radiusLy, conflictType]);
+  }, [mode, debouncedQuery, stateFilter, debouncedNear, radiusLy, conflictType, searchRefreshKey]);
 
   async function loadMore() {
     if (loadingMore || !hasMore) return;
@@ -575,6 +578,37 @@ export function ExplorerPage({
     ((mode === 'systems' &&
       (debouncedQuery.length > 0 || debouncedNear.length > 0 || stateFilter.length > 0)) ||
       (mode === 'factions' && debouncedQuery.length > 0));
+
+  const canRefreshCurrentView =
+    activeSystemAddress !== null ||
+    activeFactionId !== null ||
+    mode === 'conflicts' ||
+    (mode === 'systems' &&
+      (debouncedQuery.length > 0 || debouncedNear.length > 0 || stateFilter.length > 0)) ||
+    (mode === 'factions' && debouncedQuery.length > 0);
+
+  function refreshCurrentView() {
+    setError(null);
+    if (activeSystemAddress !== null) {
+      systemDetailCache.delete(activeSystemAddress);
+      setDetailRefreshKey((value) => value + 1);
+      return;
+    }
+    if (activeFactionId !== null) {
+      factionDetailCache.delete(activeFactionId);
+      setDetailRefreshKey((value) => value + 1);
+      return;
+    }
+
+    const searchKey =
+      mode === 'systems'
+        ? `sys:${debouncedQuery.toLowerCase()}:${stateFilter}:${debouncedNear.toLowerCase()}:${radiusLy || '30'}`
+        : mode === 'factions'
+          ? `fac:${debouncedQuery.toLowerCase()}`
+          : `conf:${debouncedQuery.toLowerCase()}:${conflictType}`;
+    searchResultsCache.delete(searchKey);
+    setSearchRefreshKey((value) => value + 1);
+  }
 
   return (
     <div className="explorer-shell">
@@ -730,6 +764,17 @@ export function ExplorerPage({
               ) : null}
             </button>
           ) : null}
+
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!canRefreshCurrentView || searching || detailLoading}
+            onClick={refreshCurrentView}
+            title="Reload the current search or selected system/faction from Ornis"
+          >
+            <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>{searching || detailLoading ? 'Refreshing...' : 'Refresh'}</span>
+          </button>
 
           {selectedSystem || selectedFaction ? (
             <button

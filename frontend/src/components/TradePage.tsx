@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Package, Repeat, Search, TrendingUp } from 'lucide-react';
+import { ArrowRight, Package, RefreshCw, Repeat, Search, TrendingUp } from 'lucide-react';
 import type { CommodityInfo, MarketBestEntry, TradeRoute } from '../types';
 import { formatCompactNumber, formatNumber, formatRelativeTime, formatUtcTime } from '../lib/format';
 
@@ -330,13 +330,19 @@ export function TradePage({ onInspectSystem }: TradePageProps) {
           </label>
 
           <button type="submit" className="btn btn-primary" disabled={loading}>
-            <Search size={14} strokeWidth={1.75} aria-hidden="true" />
+            {hasSearched ? (
+              <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Search size={14} strokeWidth={1.75} aria-hidden="true" />
+            )}
             <span>
               {loading
                 ? 'Searching...'
-                : mode === 'routes'
-                  ? 'Find Trade Routes'
-                  : 'Find Best Prices'}
+                : hasSearched
+                  ? 'Refresh results'
+                  : mode === 'routes'
+                    ? 'Find Trade Routes'
+                    : 'Find Best Prices'}
             </span>
           </button>
         </div>

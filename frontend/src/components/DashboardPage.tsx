@@ -96,11 +96,13 @@ export function DashboardPage({
   const [draft, setDraft] = useState<CarrierSettings>(EMPTY_SETTINGS);
   const [saving, setSaving] = useState(false);
   const [verifyBusy, setVerifyBusy] = useState(false);
+  const [challengeBusy, setChallengeBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [copiedApi, setCopiedApi] = useState(false);
 
   const [market, setMarket] = useState<StationMarketItem[]>([]);
   const [marketLoading, setMarketLoading] = useState(false);
+  const [marketRefreshKey, setMarketRefreshKey] = useState(0);
 
   const [addOpen, setAddOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
@@ -170,7 +172,13 @@ export function DashboardPage({
         if (cancelled) return;
         const items = json?.commodities ?? [];
         setMarket(items);
-        setPromoCommodityId(items[0] ? String(items[0].commodity_id) : '');
+        setPromoCommodityId((current) =>
+          current && items.some((item) => String(item.commodity_id) === current)
+            ? current
+            : items[0]
+              ? String(items[0].commodity_id)
+              : ''
+        );
       })
       .catch(() => {
         if (!cancelled) setMarket([]);
@@ -182,7 +190,7 @@ export function DashboardPage({
     return () => {
       cancelled = true;
     };
-  }, [activeCarrier?.market_id]);
+  }, [activeCarrier?.market_id, marketRefreshKey]);
 
   useEffect(() => {
     if (!addOpen) return;
@@ -219,6 +227,40 @@ export function DashboardPage({
       onRefreshSession();
     } finally {
       setClaimBusyId(null);
+    }
+  }
+
+  async function refreshCarrierChallenge() {
+    if (!activeCarrier) return;
+    setChallengeBusy(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/carriers/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          market_id: activeCarrier.market_id,
+          refresh_challenge: true,
+        }),
+      });
+      const json = (await res.json()) as {
+        claim?: { challenge_price?: number };
+        error?: string;
+      };
+      if (!res.ok || !json.claim) {
+        setFeedback({ tone: 'err', text: json.error || 'Could not generate a new verification price.' });
+        return;
+      }
+      await loadDashboard();
+      setFeedback({
+        tone: 'ok',
+        text: `New verification price: ${formatNumber(json.claim.challenge_price ?? 0)} Cr. Update your carrier market, then check EDDN.`,
+      });
+    } catch {
+      setFeedback({ tone: 'err', text: 'Could not reach the server. Please try again.' });
+    } finally {
+      setChallengeBusy(false);
     }
   }
 
@@ -322,7 +364,10 @@ export function DashboardPage({
         return;
       }
       setPromoNote('');
-      setPromoFeedback({ tone: 'ok', text: 'Published to live hauling board.' });
+      setPromoFeedback({
+        tone: 'ok',
+        text: 'Published on Overview → Promoted Fleet Carrier Orders. This is an Ornis listing, not a Discord post.',
+      });
       await loadDashboard();
     } finally {
       setPromoSubmitting(false);
@@ -461,7 +506,7 @@ export function DashboardPage({
                 disabled={loading}
               >
                 <RefreshCw size={13} aria-hidden="true" />
-                <span>Sync</span>
+                <span>Refresh dashboard</span>
               </button>
               <button
                 type="button"
@@ -787,18 +832,28 @@ export function DashboardPage({
               {activeCarrier.status !== 'verified' ? (
                 <div className="dash-verify-strip">
                   <div style={{ fontSize: '0.82rem', lineHeight: 1.45 }}>
-                    <strong>Verify ownership:</strong> list <strong>1t Biowaste</strong> at{' '}
-                    <strong className="mono">{formatNumber(activeCarrier.challenge_price)} Cr</strong>{' '}
-                    in-game with EDMC/EDDiscovery running, then check.
+                    <strong>Verify ownership:</strong> create a <strong>1t Biowaste buy or sell order</strong> at{' '}
+                    <strong className="mono">{formatNumber(activeCarrier.challenge_price)} Cr</strong>.
+                    The price follows the in-game 5 Cr steps (ending in 4 or 9). Keep EDMC/EDDiscovery running, then check EDDN.
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={verifyBusy}
-                    onClick={() => void verifyActiveCarrier()}
-                  >
-                    {verifyBusy ? 'Checking...' : 'Check EDDN'}
-                  </button>
+                  <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={challengeBusy || verifyBusy}
+                      onClick={() => void refreshCarrierChallenge()}
+                    >
+                      {challengeBusy ? 'Generating...' : 'New price'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={verifyBusy || challengeBusy}
+                      onClick={() => void verifyActiveCarrier()}
+                    >
+                      {verifyBusy ? 'Checking...' : 'Check EDDN'}
+                    </button>
+                  </div>
                 </div>
               ) : null}
             </section>
@@ -809,12 +864,24 @@ export function DashboardPage({
                 <div>
                   <h3 className="dash-panel-title">Live Commodity Board</h3>
                   <span className="muted" style={{ fontSize: '0.8rem' }}>
-                    Synced automatically from EDDN · click Promote to advertise any order
+                    Latest market snapshot already received by Ornis from EDDN. Refresh reloads this snapshot, it does not trigger an EDMC upload.
                   </span>
                 </div>
-                <span className="mono muted" style={{ fontSize: '0.76rem' }}>
-                  {market.length} active
-                </span>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <span className="mono muted" style={{ fontSize: '0.76rem' }}>
+                    {market.length} active
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ padding: '4px 8px', fontSize: '0.74rem' }}
+                    disabled={marketLoading || !activeCarrier}
+                    onClick={() => setMarketRefreshKey((value) => value + 1)}
+                  >
+                    <RefreshCw size={12} aria-hidden="true" />
+                    <span>{marketLoading ? 'Refreshing...' : 'Refresh market'}</span>
+                  </button>
+                </div>
               </div>
 
               {marketLoading ? (
@@ -1068,6 +1135,9 @@ export function DashboardPage({
                     <strong style={{ fontSize: '0.84rem' }}>
                       Promote {activeCarrier.callsign} Order
                     </strong>
+                    <p className="muted" style={{ margin: 0, fontSize: '0.78rem', lineHeight: 1.5 }}>
+                      Publishing creates a temporary public card on Overview → Promoted Fleet Carrier Orders. It does not change your in-game market or post to Discord. Use Copy for Discord on the public card to share it manually.
+                    </p>
                     <div className="dash-field-row">
                       <label className="dash-field">
                         <span>EDDN Commodity</span>
@@ -1163,7 +1233,7 @@ export function DashboardPage({
                         className="btn btn-primary btn-sm"
                         disabled={promoSubmitting || market.length === 0}
                       >
-                        {promoSubmitting ? 'Publishing...' : 'Publish Order'}
+                        {promoSubmitting ? 'Publishing...' : 'Publish to Ornis Board'}
                       </button>
                     </div>
                   </form>
