@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
   BadgeCheck,
+  Check,
+  Copy,
   Megaphone,
   Package,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Trash2,
@@ -35,6 +38,8 @@ export function CarrierPromoSection({
 }: CarrierPromoSectionProps) {
   const [promotions, setPromotions] = useState<CarrierPromotion[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [copiedPromoId, setCopiedPromoId] = useState<number | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
 
   // Composer state
@@ -52,15 +57,19 @@ export function CarrierPromoSection({
   const [activeClaim, setActiveClaim] = useState<CarrierClaim | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'err' | 'ok'; text: string } | null>(null);
 
-  async function loadPromotions() {
+  async function loadPromotions(manual = false) {
+    if (manual) setRefreshing(true);
     try {
       const res = await fetch('/api/promotions');
       if (res.ok) {
         const json = (await res.json()) as { data: CarrierPromotion[] };
         setPromotions(json.data);
       }
+    } catch {
+      // Keep the last successful board snapshot visible.
     } finally {
       setLoading(false);
+      if (manual) setRefreshing(false);
     }
   }
 
@@ -81,28 +90,41 @@ export function CarrierPromoSection({
     return () => window.clearTimeout(id);
   }, [composerOpen, carrierQuery]);
 
+  async function loadCarrierMarket(marketId: string, resetSelection = false) {
+    setMarketLoading(true);
+    try {
+      const res = await fetch(`/api/stations/${marketId}/market`);
+      if (!res.ok) throw new Error('Could not load the latest Ornis market snapshot.');
+      const json = (await res.json()) as { commodities: StationMarketItem[] };
+      const items = json.commodities ?? [];
+      setCarrierMarket(items);
+      setSelectedCommodityId((current) => {
+        if (!resetSelection && current && items.some((item) => String(item.commodity_id) === current)) {
+          return current;
+        }
+        return items[0] ? String(items[0].commodity_id) : '';
+      });
+    } catch (err) {
+      setCarrierMarket([]);
+      setSelectedCommodityId('');
+      setFeedback({ tone: 'err', text: (err as Error).message });
+    } finally {
+      setMarketLoading(false);
+    }
+  }
+
   async function selectCarrier(carrier: CarrierSearchItem) {
     setSelectedCarrier(carrier);
     setSelectedCommodityId('');
     setFeedback(null);
     const existingClaim = claims.find((c) => c.market_id === carrier.market_id) ?? null;
     setActiveClaim(existingClaim);
+    await loadCarrierMarket(carrier.market_id, true);
+  }
 
-    setMarketLoading(true);
-    try {
-      const res = await fetch(`/api/stations/${carrier.market_id}/market`);
-      if (res.ok) {
-        const json = (await res.json()) as { commodities: StationMarketItem[] };
-        setCarrierMarket(json.commodities);
-        if (json.commodities.length > 0) {
-          setSelectedCommodityId(String(json.commodities[0].commodity_id));
-        }
-      } else {
-        setCarrierMarket([]);
-      }
-    } finally {
-      setMarketLoading(false);
-    }
+  async function refreshSelectedCarrierMarket() {
+    if (!selectedCarrier) return;
+    await loadCarrierMarket(selectedCarrier.market_id);
   }
 
   async function startOwnershipChallenge() {
@@ -198,6 +220,33 @@ export function CarrierPromoSection({
     }
   }
 
+  async function copyPromotionForDiscord(p: CarrierPromotion) {
+    const isLoadingOrder = p.order_type === 'loading';
+    const price = isLoadingOrder ? p.sell_price : p.buy_price;
+    const quantity = isLoadingOrder ? p.demand : p.stock;
+    const message = [
+      `🚚 ${p.carrier_name} · ${p.system_name}`,
+      `${isLoadingOrder ? 'BUYING' : 'SELLING'} ${p.commodity_name}`,
+      price > 0 ? `Price: ${formatNumber(price)} Cr/t` : 'Price: Check live market',
+      quantity > 0 ? `Quantity: ${formatNumber(quantity)}t` : '',
+      p.note ? `Note: ${p.note}` : '',
+      `Ornis board: ${window.location.origin}`,
+      `Listing expires: ${formatRelativeTime(p.expires_at)}`,
+    ]
+      .filter(Boolean)
+      .join('\\n');
+
+    try {
+      await navigator.clipboard.writeText(message);
+      setCopiedPromoId(p.id);
+      window.setTimeout(() => {
+        setCopiedPromoId((current) => (current === p.id ? null : current));
+      }, 1600);
+    } catch {
+      setFeedback({ tone: 'err', text: 'Clipboard access failed. Copy the order details manually.' });
+    }
+  }
+
   return (
     <section className="promo-section" aria-label="Promoted Fleet Carrier Orders">
       <div className="promo-section-head">
@@ -207,38 +256,49 @@ export function CarrierPromoSection({
             <span>Promoted Fleet Carrier Orders</span>
           </h2>
           <p className="muted" style={{ margin: '4px 0 0', fontSize: '0.84rem' }}>
-            Live commodity loading &amp; unloading orders pulled directly from EDDN carrier markets.
+            Public Ornis board for Fleet Carrier loading and unloading orders. Publishing here creates a card on this page, not a Discord post.
           </p>
         </div>
 
-        {user ? (
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => setComposerOpen((prev) => !prev)}
-          >
-            {composerOpen ? (
-              <>
-                <X size={14} aria-hidden="true" />
-                <span>Close</span>
-              </>
-            ) : (
-              <>
-                <Plus size={14} aria-hidden="true" />
-                <span>Promote my carrier</span>
-              </>
-            )}
-          </button>
-        ) : (
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => onRequireAuth('signup')}
+            disabled={loading || refreshing}
+            onClick={() => void loadPromotions(true)}
           >
-            <ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span>Sign in to promote carrier</span>
+            <RefreshCw size={13} aria-hidden="true" />
+            <span>{refreshing ? 'Refreshing...' : 'Refresh board'}</span>
           </button>
-        )}
+          {user ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => setComposerOpen((prev) => !prev)}
+            >
+              {composerOpen ? (
+                <>
+                  <X size={14} aria-hidden="true" />
+                  <span>Close</span>
+                </>
+              ) : (
+                <>
+                  <Plus size={14} aria-hidden="true" />
+                  <span>Promote my carrier</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onRequireAuth('signup')}
+            >
+              <ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>Sign in to promote carrier</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {user && composerOpen ? (
@@ -355,7 +415,19 @@ export function CarrierPromoSection({
 
               <div className="trade-form-grid">
                 <label className="trade-field">
-                  <span>2. Live EDDN Commodity</span>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <span>2. Live EDDN Commodity</span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ padding: '4px 8px', fontSize: '0.74rem' }}
+                      disabled={marketLoading}
+                      onClick={() => void refreshSelectedCarrierMarket()}
+                    >
+                      <RefreshCw size={12} aria-hidden="true" />
+                      <span>{marketLoading ? 'Refreshing...' : 'Refresh market'}</span>
+                    </button>
+                  </div>
                   {marketLoading ? (
                     <span className="muted">Loading carrier market...</span>
                   ) : (
@@ -433,13 +505,16 @@ export function CarrierPromoSection({
                 </p>
               ) : null}
 
+              <p className="muted" style={{ margin: 0, fontSize: '0.78rem' }}>
+                This creates a temporary public card on the Ornis board above. It does not change the in-game order or send anything to Discord.
+              </p>
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <button
                   type="submit"
                   className="btn btn-primary btn-sm"
                   disabled={submitting || carrierMarket.length === 0}
                 >
-                  {submitting ? 'Publishing...' : 'Publish Promotion'}
+                  {submitting ? 'Publishing...' : 'Publish to Ornis Board'}
                 </button>
               </div>
             </>
@@ -478,18 +553,34 @@ export function CarrierPromoSection({
                     </span>
                     <strong>{p.commodity_name}</strong>
                   </div>
-                  {user && user.id === p.user_id ? (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                     <button
                       type="button"
-                      className="icon-btn"
-                      style={{ inlineSize: '26px', blockSize: '26px' }}
-                      title="Remove promotion"
-                      aria-label="Remove promotion"
-                      onClick={() => void deletePromotion(p.id)}
+                      className="btn btn-sm"
+                      style={{ padding: '4px 8px', fontSize: '0.72rem' }}
+                      title="Copy a Discord-ready message"
+                      onClick={() => void copyPromotionForDiscord(p)}
                     >
-                      <Trash2 size={13} aria-hidden="true" />
+                      {copiedPromoId === p.id ? (
+                        <Check size={12} aria-hidden="true" />
+                      ) : (
+                        <Copy size={12} aria-hidden="true" />
+                      )}
+                      <span>{copiedPromoId === p.id ? 'Copied' : 'Copy for Discord'}</span>
                     </button>
-                  ) : null}
+                    {user && user.id === p.user_id ? (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ inlineSize: '26px', blockSize: '26px' }}
+                        title="Remove promotion"
+                        aria-label="Remove promotion"
+                        onClick={() => void deletePromotion(p.id)}
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
 
                 <div className="promo-card-price mono">
